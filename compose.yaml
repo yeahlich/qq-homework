@@ -1,0 +1,24 @@
+services:
+  homework:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      QQ_GROUP_ID: ${QQ_GROUP_ID:?Set QQ_GROUP_ID}
+      MCP_TOKEN: ${MCP_TOKEN:?Set MCP_TOKEN}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      BARK_SERVER_URL: ${BARK_SERVER_URL:-}
+      BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
+      ADMIN_URL: ${ADMIN_URL:-}
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
+      LOGIN_CHECK_INTERVAL: ${LOGIN_CHECK_INTERVAL:-3600}
+    volumes:
+      - qq-state:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  qq-state:
