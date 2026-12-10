@@ -56,6 +56,8 @@ Compose 保留 `tls: "true"`，不配置证书解析器，沿用 Traefik 已通�
 
 若仍返回404，先核对实际访问地址、域名标签与入口名称，再查看 Traefik 路由加载日志。网络或后端连接问题通常表现为502/504，不能仅凭404认定是证书问题。
 
+构建时若 pip 报 `No matching distribution`，先区分版本/平台不兼容与索引网络故障，不要直接降级。已验证 `pydantic_core==2.50.5` 存在 Python3.13/Linux x86_64 wheel。访问 PyPI 不完整时，可在原 `.env` 增加 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`，然后重新构建；两个服务都使用该构建参数，默认仍为 PyPI，保留 HTTPS 校验。镜像源能看到依赖下载请求，不要填写含凭据的源地址；如镜像缺少锁定版本，可移除此配置恢复 PyPI。pip 单次网络超时60秒、重试5次，故障时构建耗时可能增加。
+
 生成随机令牌：
 
 ```bash

@@ -1,6 +1,9 @@
 services:
   homework:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     networks:
       - traefik
@@ -29,7 +32,10 @@ services:
     cap_drop:
       - ALL
   xiaozhi-bridge:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     profiles: [xiaozhi]
     restart: unless-stopped
     init: true
