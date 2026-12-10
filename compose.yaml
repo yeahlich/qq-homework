@@ -2,8 +2,17 @@ services:
   homework:
     build: .
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8000:8000"
+    networks:
+      - traefik
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:?Set TRAEFIK_NETWORK}
+      traefik.http.routers.qq-homework.rule: Host(`${APP_DOMAIN:?Set APP_DOMAIN}`)
+      traefik.http.routers.qq-homework.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.qq-homework.tls: "true"
+      traefik.http.routers.qq-homework.tls.certresolver: ${TRAEFIK_CERTRESOLVER:?Set TRAEFIK_CERTRESOLVER}
+      traefik.http.routers.qq-homework.service: qq-homework
+      traefik.http.services.qq-homework.loadbalancer.server.port: "8000"
     environment:
       QQ_GROUP_ID: ${QQ_GROUP_ID:?Set QQ_GROUP_ID}
       MCP_TOKEN: ${MCP_TOKEN:?Set MCP_TOKEN}
@@ -22,3 +31,7 @@ services:
       - ALL
 volumes:
   qq-state:
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:?Set TRAEFIK_NETWORK}

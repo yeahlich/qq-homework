@@ -36,6 +36,19 @@ MCP_TOKEN=填写至少32字符的随机令牌
 ADMIN_PASSWORD=填写独立的至少16字符管理密码
 ```
 
+Compose 通过已有 Traefik 发布 HTTPS，不映射宿主机端口。在 `.env` 中另外填写：
+
+```dotenv
+APP_DOMAIN=homework.example.com
+TRAEFIK_NETWORK=填写Traefik所在的已有Docker网络名
+TRAEFIK_ENTRYPOINT=websecure
+TRAEFIK_CERTRESOLVER=填写已有证书解析器名称
+```
+
+域名填写纯主机名，不带协议或路径，DNS 指向 Traefik。Traefik 必须启用 Docker provider、加入同一个外部网络，并已配置指定 entrypoint 和证书解析器；本应用不创建或修改 Traefik。`/admin` 和 `/mcp` 都通过同一个域名访问，`ADMIN_URL` 相应填写 `https://该域名/admin`。
+
+如果 Traefik 已使用默认 TLS 证书或 file provider 证书、不用 ACME 解析器，请移除 Compose 中的 `traefik.http.routers.qq-homework.tls.certresolver` 标签；保留 `tls: "true"`，无需填写解析器变量。HTTP 到 HTTPS 的跳转沿用已有 Traefik 配置。
+
 生成随机令牌：
 
 ```bash
@@ -135,7 +148,7 @@ docker compose exec homework python admin.py check
 
 容器正常重启后从卷中读取凭据，不需要每次重新扫码。腾讯判定凭据失效时，MCP 返回 `LOGIN_REQUIRED`，由管理员重复上述扫码步骤。尚无自动恢复保证。
 
-默认只发布到服务器 `127.0.0.1:8000`。远程访问使用已有 HTTPS 反向代理转发到该端口，保留 Authorization 请求头，关闭响应缓存，并设置合理请求超时（日期扫描可能较慢）。不要把 QQ Cookie 发给 MCP 客户端。
+Compose 通过 Traefik 外部网络转发到容器8000端口，不发布宿主机端口。Traefik 应保留 Authorization 请求头，不对管理页和MCP响应启用缓存，并设置合理请求超时（日期扫描可能较慢）。不要把 QQ Cookie 发给 MCP 客户端。
 
 通用 MCP 客户端配置示例（具体配置格式取决于客户端）：
 
