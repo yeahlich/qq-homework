@@ -28,6 +28,25 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+  xiaozhi-bridge:
+    build: .
+    profiles: [xiaozhi]
+    restart: unless-stopped
+    init: true
+    command: [python, xiaozhi_bridge.py]
+    depends_on:
+      - homework
+    networks:
+      - traefik
+    labels:
+      traefik.enable: "false"
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN:?Set MCP_TOKEN}
+      XIAOZHI_MCP_ENDPOINT: ${XIAOZHI_MCP_ENDPOINT:-}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 volumes:
   qq-state:
 networks:

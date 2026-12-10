@@ -14,7 +14,7 @@
 
 日期指发布日期，不是截止日期。按日期查询最多扫描400条；达到上限返回 `complete=false`，更早记录用分页查询。没有匹配记录不代表老师明确说没有作业。QQ 提交状态不代表孩子现实中完成情况。
 
-仅返回附件元信息和原始链接；链接可能过期或另需登录，尚未验证附件下载。不包含 OCR、提交作业、定时同步、知识库写入或小智专用 WebSocket 接入。
+仅返回附件元信息和原始链接；链接可能过期或另需登录，尚未验证附件下载。不包含 OCR、提交作业、定时同步或知识库写入。可选小智 WebSocket 桥接见下文。
 
 ## Docker Compose 部署
 
@@ -172,7 +172,44 @@ Compose 通过 Traefik 外部网络转发到容器8000端口，不发布宿主�
 }
 ```
 
-此服务是标准远程 HTTP MCP，不等同于小智后台的反向 WebSocket MCP 接入点；两者衔接尚未实现。
+## 小智 MCP 桥接（可选）
+
+现有 HTTP MCP 保持不变。`xiaozhi-bridge` 容器主动连接小智的 WebSocket MCP 接入点，将 JSON-RPC 消息转发到 `http://homework:8000/mcp`，携带现有 `MCP_TOKEN`；不挂载 QQ 登录卷，不需要固件更新或新增公网端口。连接方向参照[小智 MCP 示例](https://github.com/78/mcp-calculator)。本服务固定 JSON 响应、无会话 HTTP 模式，桥接只适配这一模式，不是通用 SSE/有状态 MCP 代理。
+
+1. 在小智控制台对应智能体的 MCP 接入点获取完整 `wss://` 地址。
+2. 在原 `.env` 末尾增加下面一项，不覆盖原有凭据或卷配置：
+
+```dotenv
+XIAOZHI_MCP_ENDPOINT=wss://填写控制台提供的完整地址
+```
+
+地址通常含令牌，视同密码，保持 `.env` 为0600，不提交、不截图分享。启用后，工具返回的作业原文会交给小智云端处理；QQ Cookie 和管理密码不会交给桥接。
+
+3. 在仓库目录构建并启动（会重建应用镜像并可能短暂中断查询，保留原有登录卷；镜像构建安装固定版本 WebSocket 依赖）：
+
+```bash
+docker compose --profile xiaozhi up -d --build
+```
+
+4. 查看桥接日志：
+
+```bash
+docker compose logs --tail=30 xiaozhi-bridge
+```
+
+`Xiaozhi WebSocket connected` 仅代表 WebSocket 建立，不代表工具调用成功；还需在小智控制台看到三个作业工具，并语音询问“今天老师布置了什么作业”，与手机 QQ 对照。断线或 HTTP 查询失败会关闭连接，1～60秒退避重连。日志不输出端点地址、认证头、作业内容或异常正文。未填/无效端点会阻止桥接运行，不影响独立作业服务。
+
+默认不启用 `xiaozhi` profile，原部署命令仍可用。启用后的桥接有重启策略；要停用，明确执行：
+
+```bash
+docker compose --profile xiaozhi stop xiaozhi-bridge
+```
+
+停止桥接不会删除登录态或中断管理页/HTTP MCP。不要使用 `down -v`。桥接与应用加入同一已有 Docker 网络，通过服务名访问；不要把多套同名 `homework` 服务放在同一共享网络。
+
+建议给小智增加规则：询问作业时先查工具；日期按北京时间的发布日期理解；查询为空不等于没有作业；QQ 提交状态不等于实际完成。当前不覆盖普通群消息中的作业、不做图片 OCR，也不自动定时播报。
+
+本地检查覆盖真实 WebSocket→HTTP 请求/响应、Bearer 头和通知无响应行为；小智真实端点、Docker 镜像及语音端到端接入尚未实测。
 
 ## 本地运行
 
