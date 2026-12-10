@@ -15,7 +15,7 @@ from pathlib import Path
 from mcp.server import MCPServer
 from starlette.responses import JSONResponse
 
-from homework import HomeworkClient
+from homework import HomeworkClient, HomeworkError
 
 
 def create_app():
@@ -101,6 +101,23 @@ def create_app():
             response = JSONResponse(manager.snapshot())
         elif request.url.path == "/admin/check" and request.method == "POST":
             response = JSONResponse(await anyio.to_thread.run_sync(manager.check))
+        elif request.url.path == "/admin/preview" and request.method == "POST":
+            def preview():
+                rows = client.list(1, 2)["items"]
+                return {"items": [client.detail(row["id"]) for row in rows]}
+            try:
+                response = JSONResponse(await anyio.to_thread.run_sync(preview))
+            except (HomeworkError, OSError, ValueError):
+                response = JSONResponse({"error": "作业读取失败，请检查连接状态或稍后重试。"}, status_code=502)
+        elif request.url.path == "/admin/test-notification" and request.method == "POST":
+            if not notifier:
+                response = JSONResponse({"error": "尚未配置 Bark 或 Webhook。"}, status_code=400)
+            else:
+                try:
+                    await anyio.to_thread.run_sync(notifier.send_test)
+                    response = JSONResponse({"message": "推送服务已确认接收，请检查手机通知；这不代表手机已收到。"})
+                except (OSError, ValueError):
+                    response = JSONResponse({"error": "测试推送失败，请检查通知地址、Key及服务器网络。"}, status_code=502)
         elif request.url.path == "/admin/login" and request.method == "POST":
             started = manager.start()
             response = JSONResponse(manager.snapshot(), status_code=202 if started else 409)

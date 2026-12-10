@@ -57,6 +57,34 @@ class Tests(unittest.TestCase):
                 with patch("web_admin.LoginManager.start", return_value=True):
                     self.assertEqual(c.post("/admin/login", headers={**auth, "X-Admin-Action": "1"}).status_code, 202)
 
+    def test_admin_preview_and_notification(self):
+        import base64
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
+            'MCP_TOKEN': 't' * 32, 'ADMIN_PASSWORD': 'p' * 20, 'QQ_GROUP_ID': '123', 'QQ_STATE_DIR': root}):
+            with TestClient(create_app()) as c:
+                auth = {'Authorization': 'Basic ' + base64.b64encode(b'admin:' + b'p' * 20).decode(), 'X-Admin-Action': '1'}
+                self.assertEqual(c.post('/admin/preview').status_code, 401)
+                self.assertEqual(c.post('/admin/test-notification').status_code, 401)
+                with patch.object(HomeworkClient, 'list', return_value={'items': [{'id': '1'}]}), patch.object(HomeworkClient, 'detail', return_value={'id': '1', 'text': '<script>text</script>'}):
+                    r = c.post('/admin/preview', headers=auth)
+                    self.assertEqual(r.status_code, 200)
+                    self.assertEqual(r.json()['items'][0]['text'], '<script>text</script>')
+                self.assertEqual(c.post('/admin/test-notification', headers=auth).status_code, 400)
+                self.assertEqual(c.post('/admin/preview', headers=auth).status_code, 502)
+
+    def test_test_notification_preserves_state(self):
+        from web_admin import LoginManager
+        from notifications import Notifications
+        import copy
+        with tempfile.TemporaryDirectory() as root:
+            notify = Notifications(LoginManager(HomeworkClient(Path(root), '123')), 'https://example.com/hook', 'https://example.com/admin')
+            original = copy.deepcopy(notify.state)
+            with patch.object(notify, 'deliver') as deliver:
+                notify.send_test()
+                self.assertEqual(deliver.call_args.args[0]['event'], 'notification.test')
+            self.assertEqual(notify.state, original)
+            self.assertFalse(notify.path.exists())
+
     def test_login_single_flight_and_expiry(self):
         from web_admin import LoginManager
         import threading
@@ -106,6 +134,23 @@ class Tests(unittest.TestCase):
                 self.assertEqual(Session(directory).cookie("test"), "new")
                 self.assertFalse(list(directory.glob("login-*")))
                 self.assertIsNone(manager.image)
+
+    def test_login_failure_diagnostics_hide_secrets(self):
+        from web_admin import LoginManager
+        import json
+        import urllib.error
+        with tempfile.TemporaryDirectory() as root:
+            manager = LoginManager(HomeworkClient(Path(root), '123'))
+            secret = 'https://qq.com/?ticket=secret-ticket'
+            error = urllib.error.HTTPError(secret, 403, secret, {}, None)
+            with patch('web_admin.start_login', side_effect=error), self.assertLogs('web_admin') as logs:
+                manager.run()
+            self.assertEqual(manager.snapshot()['error'], {'stage': 'qr_request', 'code': 'HTTP_403'})
+            self.assertNotIn('secret-ticket', json.dumps(manager.snapshot()) + str(logs.output))
+            def prepare(path): (path / 'login-qr.png').write_bytes(b'image')
+            with patch('web_admin.start_login', side_effect=prepare), patch('web_admin.poll_login', return_value={'code': '12'}):
+                manager.run()
+            self.assertEqual(manager.snapshot()['error']['code'], 'QQ_AUTH_12')
 
     def test_webhook_delivery_retry_and_restart(self):
         import json

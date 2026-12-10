@@ -65,13 +65,23 @@ class Notifications:
                        "message": "QQ 作业服务需要重新登录，请打开管理页扫码。" if status == "login_required" else "QQ 作业读取已恢复。"}
             self.state["pending"] = pending
             self.save()
+        self.deliver(pending)
+        self.state = {"notified": status, "pending": None}
+        self.save()
+
+    def send_test(self):
+        self.deliver({"id": str(uuid.uuid4()), "event": "notification.test", "status": "test",
+                      "occurred_at": datetime.now(timezone.utc).isoformat(), "admin_url": self.admin_url,
+                      "message": "这是一条测试通知，点击可打开作业管理页。"})
+
+    def deliver(self, pending):
         headers = {"Content-Type": "application/json", "User-Agent": "Homework-Webhook/1.0"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         payload = pending
         if self.bark_key:
             payload = {"device_key": self.bark_key,
-                       "title": "QQ 作业需要重新登录" if status == "login_required" else "QQ 作业已恢复",
+                       "title": {"login_required": "QQ 作业需要重新登录", "ready": "QQ 作业已恢复", "test": "QQ 作业推送测试"}[pending["status"]],
                        "body": pending["message"], "url": self.admin_url, "group": "QQ 作业"}
         request = urllib.request.Request(self.url, data=json.dumps(payload, ensure_ascii=False).encode(), headers=headers, method="POST")
         with self.opener.open(request, timeout=10) as response:
@@ -79,8 +89,6 @@ class Notifications:
                 raise OSError("Webhook did not acknowledge delivery")
             if self.bark_key and json.loads(response.read(65536)).get("code") != 200:
                 raise OSError("Bark did not acknowledge delivery")
-        self.state = {"notified": status, "pending": None}
-        self.save()
 
     def run(self):
         while not self.stop.is_set():

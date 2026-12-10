@@ -40,14 +40,21 @@ Compose 通过已有 Traefik 发布 HTTPS，不映射宿主机端口。在 `.env
 
 ```dotenv
 APP_DOMAIN=homework.example.com
-TRAEFIK_NETWORK=填写Traefik所在的已有Docker网络名
+TRAEFIK_NETWORK=traefik-net
 TRAEFIK_ENTRYPOINT=websecure
-TRAEFIK_CERTRESOLVER=填写已有证书解析器名称
 ```
 
-域名填写纯主机名，不带协议或路径，DNS 指向 Traefik。Traefik 必须启用 Docker provider、加入同一个外部网络，并已配置指定 entrypoint 和证书解析器；本应用不创建或修改 Traefik。`/admin` 和 `/mcp` 都通过同一个域名访问，`ADMIN_URL` 相应填写 `https://该域名/admin`。
+域名填写纯主机名，不带协议、端口或路径，DNS 指向 Traefik。默认加入已有外部网络 `traefik-net`，Traefik 必须启用 Docker provider 并加入相同网络。`TRAEFIK_ENTRYPOINT` 必须与 `traefik.yml` 中监听容器443端口的入口名称一致，`websecure` 只是默认值，不能由端口映射推断。
 
-如果 Traefik 已使用默认 TLS 证书或 file provider 证书、不用 ACME 解析器，请移除 Compose 中的 `traefik.http.routers.qq-homework.tls.certresolver` 标签；保留 `tls: "true"`，无需填写解析器变量。HTTP 到 HTTPS 的跳转沿用已有 Traefik 配置。
+Compose 保留 `tls: "true"`，不配置证书解析器，沿用 Traefik 已通过 file provider 加载的 acme.sh 证书。仅挂载证书文件不足以加载证书；证书必须已在 Traefik 动态 TLS 配置中声明，并覆盖应用域名。本应用不修改或重启 Traefik，HTTP 到 HTTPS 的跳转沿用已有配置。
+
+现有 Traefik 为宿主机 `444:443` 映射：直接访问服务器时使用 `https://该域名:444/admin`，MCP 地址为 `https://该域名:444/mcp`，`ADMIN_URL` 也应带 `:444`。若路由器已将公网443转发到宿主机444，公网地址则无需端口。管理入口是 `/admin`，不要只打开 `/`。
+
+### 更新已有部署
+
+在应用仓库执行 `git pull` 后，保留原 `.env` 和卷内登录态，不要重新复制示例覆盖凭据。将 `.env` 中 `TRAEFIK_NETWORK` 改为 `traefik-net`，核对入口名称并按实际端口更新 `ADMIN_URL`；旧的 `TRAEFIK_CERTRESOLVER` 可移除。然后执行下面的 `docker compose up -d --build` 重建应用，会短暂中断查询，但保留命名卷中的登录态；需要回退时切回旧提交重建，勿删除卷。
+
+若仍返回404，先核对实际访问地址、域名标签与入口名称，再查看 Traefik 路由加载日志。网络或后端连接问题通常表现为502/504，不能仅凭404认定是证书问题。
 
 生成随机令牌：
 
@@ -68,6 +75,8 @@ docker compose up -d --build
 打开 `https://你的域名/admin`，浏览器弹出认证框，用户名为 `admin`，密码为 `ADMIN_PASSWORD`。管理密码与 MCP 令牌独立，MCP 令牌不能访问管理页。必须经 HTTPS 或可信本机/SSH 隧道访问，Basic 认证本身不加密密码。
 
 点击“检查连接”查看当前状态，再点击“生成登录二维码”，用已加入班级群的手机 QQ 扫描并确认。页面自动显示等待扫码、等待手机确认、验证中、成功或过期。过期后点击重新生成。新凭据先验证能否读取配置好的班级群，成功后原子替换正式凭据；失败保留原凭据，成功后无需重启服务。二维码不缓存、不提供匿名访问，成功或过期后停止展示。
+
+管理页的“预览最新作业”会实时读取最新两份详情，展示标题、发布时间、老师原文和附件数量，可与手机QQ核对；不会自动下载附件。“测试推送”向已配置的 Bark/Webhook 发送一条 `notification.test` 测试消息，Bark 标题为“QQ 作业推送测试”，点击打开管理页。它不改变登录通知的去重记录，失败不会排入定时重试；提示成功只代表接收服务确认，不代表手机已收到。两个操作均需管理认证和写入请求防护，不向未登录用户开放。
 
 同一时刻只允许一个登录流程；网页与命令行共用文件锁。刷新页面会继续显示服务端正在进行的扫码，服务重启则需重新生成尚未完成的二维码。页面状态是最近检查结果；配置 Webhook 后还会后台定时检查。非 Compose 运行时若未配置 `ADMIN_PASSWORD`，管理页关闭（404）。管理操作需自定义请求头且不开放跨域访问；浏览器原生密码框用于认证，建议通过反向代理限制管理路径的来源和失败尝试频率。
 
