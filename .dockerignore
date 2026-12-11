@@ -5,3 +5,4 @@ state
 *.png
 *cookies*
 test_*.py
+*.sqlite3*

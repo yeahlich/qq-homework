@@ -24,7 +24,7 @@ services:
       BARK_DEVICE_KEY: ${BARK_DEVICE_KEY:-}
       ADMIN_URL: ${ADMIN_URL:-}
       WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
-      LOGIN_CHECK_INTERVAL: ${LOGIN_CHECK_INTERVAL:-3600}
+      SYNC_INTERVAL: ${SYNC_INTERVAL:-600}
     volumes:
       - qq-state:/data
     security_opt:

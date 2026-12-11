@@ -11,3 +11,4 @@ state/
 !docs/images/xiaozhi-homework-conversation.png
 *cookies*
 notifications.json
+*.sqlite3*

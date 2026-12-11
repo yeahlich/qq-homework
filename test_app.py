@@ -7,9 +7,15 @@ from unittest.mock import patch
 from starlette.testclient import TestClient
 from app import create_app
 from homework import HomeworkClient, HomeworkError
+from cache import HomeworkCache
 
 
 class Tests(unittest.TestCase):
+    def setUp(self):
+        background = patch.object(HomeworkCache, 'start')
+        background.start()
+        self.addCleanup(background.stop)
+
     def test_normalize(self):
         result = HomeworkClient.normalize({"hw_id": 1, "content": {"c": [
             {"type": "str", "text": "最好背诵"}, {"type": "img", "url": "https://example.com/a.png"}]},
@@ -65,12 +71,25 @@ class Tests(unittest.TestCase):
                 auth = {'Authorization': 'Basic ' + base64.b64encode(b'admin:' + b'p' * 20).decode(), 'X-Admin-Action': '1'}
                 self.assertEqual(c.post('/admin/preview').status_code, 401)
                 self.assertEqual(c.post('/admin/test-notification').status_code, 401)
-                with patch.object(HomeworkClient, 'list', return_value={'items': [{'id': '1'}]}), patch.object(HomeworkClient, 'detail', return_value={'id': '1', 'text': '<script>text</script>'}):
+                self.assertEqual(c.post('/admin/sync').status_code, 401)
+                self.assertEqual(c.post('/admin/sync', headers={'Authorization': auth['Authorization']}).status_code, 403)
+                self.assertEqual(c.post('/admin/sync', headers=auth).status_code, 202)
+                with patch.object(HomeworkCache, 'list', return_value={'items': [{'id': '1', 'text': '<script>text</script>'}]}):
                     r = c.post('/admin/preview', headers=auth)
                     self.assertEqual(r.status_code, 200)
                     self.assertEqual(r.json()['items'][0]['text'], '<script>text</script>')
                 self.assertEqual(c.post('/admin/test-notification', headers=auth).status_code, 400)
                 self.assertEqual(c.post('/admin/preview', headers=auth).status_code, 502)
+
+    def test_notifications_reuse_sync_status_without_qq_check(self):
+        from web_admin import LoginManager
+        from notifications import Notifications
+        with tempfile.TemporaryDirectory() as root:
+            manager = LoginManager(HomeworkClient(Path(root), '123'))
+            notify = Notifications(manager, 'https://example.com/hook', 'https://example.com/admin')
+            with patch.object(manager, 'check', side_effect=AssertionError('must not query QQ')), patch.object(notify, 'deliver') as deliver:
+                notify.tick('login_required')
+                self.assertEqual(deliver.call_args.args[0]['status'], 'login_required')
 
     def test_test_notification_preserves_state(self):
         from web_admin import LoginManager
@@ -242,6 +261,25 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Notifications(manager, 'file:///tmp/a', 'https://example.com/admin')
 
+    def test_mcp_reads_persisted_cache_without_qq(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
+            'MCP_TOKEN': 't' * 32, 'QQ_GROUP_ID': '123', 'QQ_STATE_DIR': root}):
+            upstream = HomeworkClient(Path(root), '123')
+            cache = HomeworkCache(upstream)
+            item = {'id': '1', 'title': '作业', 'text': '老师原文', 'published_at': '2026-12-11T15:00:00+08:00', 'attachments': []}
+            with patch.object(upstream, 'list', return_value={'items': [item], 'has_more': False}), patch.object(upstream, 'detail', return_value=item):
+                cache.sync()
+            cache.close()
+            with patch.object(HomeworkClient, 'request', side_effect=AssertionError('MCP must not contact QQ')):
+                with TestClient(create_app()) as client:
+                    headers = {'Authorization': 'Bearer ' + 't' * 32, 'Accept': 'application/json, text/event-stream'}
+                    for name, args in [('list_homework', {}), ('get_homework', {'homework_id': '1'}), ('get_homework_by_date', {'date': '2026-12-11'})]:
+                        response = client.post('/mcp', headers=headers, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertFalse(response.json()['result'].get('isError', False))
+                        self.assertIn('老师原文', response.text)
+                        self.assertIn('last_success', response.text)
+
     def test_http_mcp_auth_and_tool_call(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
             "MCP_TOKEN": "t" * 32, "QQ_GROUP_ID": "123", "QQ_STATE_DIR": root}):
@@ -257,7 +295,7 @@ class Tests(unittest.TestCase):
                 self.assertIn("serverInfo", init["result"])
                 tools = call("tools/list", {})["result"]["tools"]
                 self.assertEqual(len(tools), 3)
-                with patch.object(HomeworkClient, "list", return_value={"items": [{"id": "1", "text": "原文"}]}):
+                with patch.object(HomeworkCache, "list", return_value={"items": [{"id": "1", "text": "原文"}]}):
                     result = call("tools/call", {"name": "list_homework", "arguments": {}})
                     self.assertNotIn("error", result)
                     self.assertFalse(result["result"].get("isError", False))

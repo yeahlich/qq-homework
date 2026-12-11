@@ -16,6 +16,7 @@ from mcp.server import MCPServer
 from starlette.responses import JSONResponse
 
 from homework import HomeworkClient, HomeworkError
+from cache import HomeworkCache
 
 
 def create_app():
@@ -26,24 +27,26 @@ def create_app():
     directory = Path(os.environ.get("QQ_STATE_DIR", "/data"))
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     client = HomeworkClient(directory, os.environ["QQ_GROUP_ID"])
+    cache = HomeworkCache(client, int(os.environ.get("SYNC_INTERVAL", "600")))
     server = MCPServer("qq-homework", instructions=(
         "Read-only homework. Preserve teacher wording. QQ submission status does not prove real-world completion. "
-        "Dates refer to publication in Asia/Shanghai. An empty result does not prove no homework was assigned."))
+        "Dates refer to publication in Asia/Shanghai. Results are local cached records: check sync status and coverage. "
+        "Disclose stale data or failed sync. An empty result does not prove no homework was assigned."))
 
     @server.tool()
     def list_homework(page: int = 1, page_size: int = 10) -> dict:
         """List homework for the configured class, newest first. Follow next_page for older entries."""
-        return client.list(page, page_size)
+        return cache.list(page, page_size)
 
     @server.tool()
     def get_homework(homework_id: str) -> dict:
-        """Read current teacher wording and attachment URLs for a homework ID from list_homework."""
-        return client.detail(homework_id)
+        """Read cached teacher wording and attachment URLs. Check sync freshness and change metadata."""
+        return cache.detail(homework_id)
 
     @server.tool()
     def get_homework_by_date(date: str) -> dict:
         """Get homework published on YYYY-MM-DD in China time. Not a deadline query. Check complete."""
-        return client.by_date(date)
+        return cache.by_date(date)
 
     manager = LoginManager(client)
     inner = server.streamable_http_app(json_response=True, stateless_http=True, host="0.0.0.0",
@@ -58,24 +61,32 @@ def create_app():
         raise ValueError("Choose Bark or generic WEBHOOK_URL, not both")
     notifier = Notifications(manager, bark_url + "/push" if bark_url else webhook_url,
                              os.environ.get("ADMIN_URL", ""),
-                             int(os.environ.get("LOGIN_CHECK_INTERVAL", "3600")),
+                             int(os.environ.get("SYNC_INTERVAL", "600")),
                              os.environ.get("WEBHOOK_TOKEN", "") if not bark_url else "",
                              bark_key=bark_key) if bark_url or webhook_url else None
-    if notifier:
-        manager.on_login = notifier.wake.set
+    def sync_finished():
+        status = cache.snapshot()
+        error = status.get("error")
+        available = "login_required" if error == "LOGIN_REQUIRED" else "unavailable" if error else "ready"
+        with manager.lock:
+            manager.available = available
+            manager.checked_at = status.get("last_attempt")
+        if notifier:
+            notifier.tick(available)
+
+    cache.on_sync = sync_finished
+    manager.on_login = cache.wake.set
     original_lifespan = inner.router.lifespan_context
 
     @asynccontextmanager
     async def lifespan(app):
         async with original_lifespan(app) as state:
-            if notifier:
-                notifier.start()
+            cache.start()
             try:
                 yield state
             finally:
                 manager.close()
-                if notifier:
-                    notifier.close()
+                cache.close()
 
     inner.router.lifespan_context = lifespan
     admin_password = os.environ.get("ADMIN_PASSWORD", "")
@@ -98,13 +109,15 @@ def create_app():
         elif request.url.path in {"/admin", "/admin/"} and request.method == "GET":
             response = Response(Path(__file__).with_name("admin.html").read_text(), media_type="text/html")
         elif request.url.path == "/admin/status" and request.method == "GET":
-            response = JSONResponse(manager.snapshot())
+            response = JSONResponse({**manager.snapshot(), "sync": cache.snapshot()})
+        elif request.url.path == "/admin/sync" and request.method == "POST":
+            cache.wake.set()
+            response = JSONResponse({"message": "已请求后台同步，请查看同步状态。"}, status_code=202)
         elif request.url.path == "/admin/check" and request.method == "POST":
             response = JSONResponse(await anyio.to_thread.run_sync(manager.check))
         elif request.url.path == "/admin/preview" and request.method == "POST":
             def preview():
-                rows = client.list(1, 2)["items"]
-                return {"items": [client.detail(row["id"]) for row in rows]}
+                return cache.list(1, 2)
             try:
                 response = JSONResponse(await anyio.to_thread.run_sync(preview))
             except (HomeworkError, OSError, ValueError):

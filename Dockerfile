@@ -3,7 +3,7 @@ WORKDIR /app
 COPY requirements.txt .
 ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" --timeout 60 --retries 5 -r requirements.txt && useradd --uid 10001 --create-home app && mkdir /data && chown app:app /data
-COPY app.py admin.py homework.py qq_http.py web_admin.py notifications.py admin.html xiaozhi_bridge.py ./
+COPY app.py admin.py homework.py qq_http.py web_admin.py notifications.py cache.py admin.html xiaozhi_bridge.py ./
 USER app
 ENV QQ_STATE_DIR=/data PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 VOLUME /data

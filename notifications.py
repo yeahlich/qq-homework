@@ -44,8 +44,8 @@ class Notifications:
             if os.path.exists(name):
                 os.unlink(name)
 
-    def tick(self):
-        status = self.manager.check()["available"]
+    def tick(self, status=None):
+        status = self.manager.check()["available"] if status is None else status
         if status not in {"ready", "login_required"}:
             return  # Network or QQ errors are not evidence of logout or recovery.
         pending = self.state["pending"]
