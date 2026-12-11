@@ -179,9 +179,10 @@ Compose 通过 Traefik 外部网络转发到容器8000端口，不发布宿主�
 现有 HTTP MCP 保持不变。`xiaozhi-bridge` 容器主动连接小智的 WebSocket MCP 接入点，将 JSON-RPC 消息转发到 `http://homework:8000/mcp`，携带现有 `MCP_TOKEN`；不挂载 QQ 登录卷，不需要固件更新或新增公网端口。连接方向参照[小智 MCP 示例](https://github.com/78/mcp-calculator)。本服务固定 JSON 响应、无会话 HTTP 模式，桥接只适配这一模式，不是通用 SSE/有状态 MCP 代理。
 
 1. 在小智控制台对应智能体的 MCP 接入点获取完整 `wss://` 地址。
-2. 在原 `.env` 末尾增加下面一项，不覆盖原有凭据或卷配置：
+2. 在原 `.env` 增加下面两项，不覆盖原有凭据或卷配置。`COMPOSE_PROFILES=xiaozhi` 让普通 `docker compose up` 默认包含桥接；只填写端点不会启用桥接：
 
 ```dotenv
+COMPOSE_PROFILES=xiaozhi
 XIAOZHI_MCP_ENDPOINT=wss://填写控制台提供的完整地址
 ```
 
@@ -190,10 +191,29 @@ XIAOZHI_MCP_ENDPOINT=wss://填写控制台提供的完整地址
 3. 在仓库目录构建并启动（会重建应用镜像并可能短暂中断查询，保留原有登录卷；镜像构建安装固定版本 WebSocket 依赖）：
 
 ```bash
-docker compose --profile xiaozhi up -d --build
+docker compose up -d --build
 ```
 
-4. 查看桥接日志：
+日常启动无需重新构建：
+
+```bash
+docker compose up -d
+```
+
+拉取涉及源码、Dockerfile 或依赖的更新后，再使用带 `--build` 的命令。若只需首次补启动桥接，保留正在运行的作业服务，可单独执行：
+
+```bash
+docker compose up -d --build --no-deps xiaozhi-bridge
+```
+
+`--no-deps` 仅用于上述单独启动场景，不必每次使用。若未配置 `COMPOSE_PROFILES`，可临时使用 `--profile xiaozhi` 启动整套服务。服务器若要求 Docker 管理权限，在这些命令前加 `sudo`；无需因此修改 Docker socket 权限。
+
+4. 查看全部容器（应包含 `homework` 和 `xiaozhi-bridge`）及桥接日志：
+
+```bash
+docker compose ps -a
+```
+
 
 ```bash
 docker compose logs --tail=30 xiaozhi-bridge
@@ -201,7 +221,7 @@ docker compose logs --tail=30 xiaozhi-bridge
 
 `Xiaozhi WebSocket connected` 仅代表 WebSocket 建立，不代表工具调用成功；还需在小智控制台看到三个作业工具，并语音询问“今天老师布置了什么作业”，与手机 QQ 对照。断线或 HTTP 查询失败会关闭连接，1～60秒退避重连。日志不输出端点地址、认证头、作业内容或异常正文。未填/无效端点会阻止桥接运行，不影响独立作业服务。
 
-默认不启用 `xiaozhi` profile，原部署命令仍可用。启用后的桥接有重启策略；要停用，明确执行：
+桥接成功创建后使用 `restart: unless-stopped`，通常随 Docker/服务器重启自动恢复；手动停止后不会自行恢复。未配置 `COMPOSE_PROFILES` 时默认只启动作业服务。要停用桥接，先移除或注释 `.env` 中的 `COMPOSE_PROFILES=xiaozhi`，再明确停止现有容器（只移除 profile 不会停止已运行容器）：
 
 ```bash
 docker compose --profile xiaozhi stop xiaozhi-bridge
