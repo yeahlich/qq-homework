@@ -7,5 +7,7 @@ __pycache__/
 !.env.example
 state/
 *.png
+!docs/images/admin-homework.png
+!docs/images/xiaozhi-homework-conversation.png
 *cookies*
 notifications.json
